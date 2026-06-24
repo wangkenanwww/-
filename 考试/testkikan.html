@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>100题多列答题卡批改工具</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: "Microsoft YaHei", sans-serif;
+        }
+        body {
+            max-width: 1000px;
+            margin: 20px auto;
+            padding: 0 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+        }
+        .upload-section {
+            margin-bottom: 30px;
+            padding: 20px;
+            border: 2px dashed #ddd;
+            border-radius: 8px;
+            transition: all 0.3s;
+        }
+        .upload-section:hover {
+            border-color: #409eff;
+        }
+        .upload-section h2 {
+            font-size: 18px;
+            color: #666;
+            margin-bottom: 15px;
+        }
+        .file-input {
+            display: none;
+        }
+        .upload-btn {
+            padding: 10px 20px;
+            background-color: #409eff;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin-right: 10px;
+        }
+        .upload-btn:hover {
+            background-color: #3688e6;
+        }
+        .file-name {
+            color: #666;
+            margin-left: 10px;
+        }
+        .result-section {
+            display: none;
+            padding: 20px;
+            background-color: #f9f9f9;
+            border-radius: 8px;
+        }
+        .result-section h2 {
+            font-size: 20px;
+            color: #333;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+        .result-summary {
+            display: flex;
+            justify-content: space-around;
+            flex-wrap: wrap;
+            margin-bottom: 20px;
+        }
+        .result-item {
+            text-align: center;
+            margin: 10px;
+        }
+        .result-item .num {
+            font-size: 28px;
+            font-weight: bold;
+            color: #409eff;
+            margin-bottom: 5px;
+        }
+        .result-item .label {
+            color: #666;
+            font-size: 16px;
+        }
+        .wrong-list {
+            margin-top: 20px;
+        }
+        .wrong-list h3 {
+            font-size: 18px;
+            color: #333;
+            margin-bottom: 15px;
+        }
+        .wrong-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .wrong-table th, .wrong-table td {
+            padding: 12px;
+            text-align: center;
+            border: 1px solid #ddd;
+        }
+        .wrong-table th {
+            background-color: #f2f2f2;
+            color: #666;
+        }
+        .error-msg {
+            color: #f56c6c;
+            text-align: center;
+            margin-top: 10px;
+        }
+        .tip {
+            color: #666;
+            font-size: 14px;
+            margin-top: 10px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>100题多列答题卡批改工具</h1>
+        <p class="tip">适配你的4组“番号+答え”分块表格格式</p>
+
+        <!-- 正确答案上传区 -->
+        <div class="upload-section">
+            <h2>1. 上传正确答案表格（多列分块格式）</h2>
+            <label for="correct-file" class="upload-btn">选择文件</label>
+            <input type="file" id="correct-file" class="file-input" accept=".xlsx">
+            <span id="correct-file-name" class="file-name">未选择文件</span>
+            <p class="error-msg" id="correct-error"></p>
+        </div>
+
+        <!-- 学生答案上传区 -->
+        <div class="upload-section">
+            <h2>2. 上传学生答案表格（同正确答案格式）</h2>
+            <label for="student-file" class="upload-btn">选择文件</label>
+            <input type="file" id="student-file" class="file-input" accept=".xlsx">
+            <span id="student-file-name" class="file-name">未选择文件</span>
+            <p class="error-msg" id="student-error"></p>
+        </div>
+
+        <!-- 批改按钮 -->
+        <div style="text-align: center; margin: 30px 0;">
+            <button id="grade-btn" class="upload-btn" disabled>开始批改</button>
+        </div>
+
+        <!-- 批改结果区 -->
+        <div class="result-section" id="result-section">
+            <h2>批改结果（共100道题）</h2>
+            <div class="result-summary">
+                <div class="result-item">
+                    <div class="num" id="total-questions">100</div>
+                    <div class="label">总题数</div>
+                </div>
+                <div class="result-item">
+                    <div class="num" id="correct-count">0</div>
+                    <div class="label">答对题数</div>
+                </div>
+                <div class="result-item">
+                    <div class="num" id="wrong-count">0</div>
+                    <div class="label">答错题数</div>
+                </div>
+                <div class="result-item">
+                    <div class="num" id="accuracy">0.00%</div>
+                    <div class="label">正确率</div>
+                </div>
+            </div>
+
+            <div class="wrong-list" id="wrong-list">
+                <h3>答错题目详情</h3>
+                <table class="wrong-table">
+                    <thead>
+                        <tr>
+                            <th>题号</th>
+                            <th>正确答案</th>
+                            <th>学生答案</th>
+                        </tr>
+                    </thead>
+                    <tbody id="wrong-table-body">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <script>
+        let correctAnswers = null;
+        let studentAnswers = null;
+
+        // DOM元素
+        const correctFileInput = document.getElementById('correct-file');
+        const studentFileInput = document.getElementById('student-file');
+        const correctFileName = document.getElementById('correct-file-name');
+        const studentFileName = document.getElementById('student-file-name');
+        const correctError = document.getElementById('correct-error');
+        const studentError = document.getElementById('student-error');
+        const gradeBtn = document.getElementById('grade-btn');
+        const resultSection = document.getElementById('result-section');
+
+        // 核心：提取多列分块表格的100题答案（4组：1-30、31-60、61-90、91-100）
+        function extractAnswersFromTable(worksheet) {
+            const answers = new Array(100).fill(''); // 存储1-100题答案
+            const blocks = [
+                { startQ: 1,  qCol: 'B', ansCol: 'C', startRow: 6,  endRow: 35 }, // 第1组：1-30题（B列番号，C列答え）
+                { startQ: 31, qCol: 'E', ansCol: 'F', startRow: 6,  endRow: 35 }, // 第2组：31-60题（E列番号，F列答え）
+                { startQ: 61, qCol: 'H', ansCol: 'I', startRow: 6,  endRow: 35 }, // 第3组：61-90题（H列番号，I列答え）
+                { startQ: 91, qCol: 'K', ansCol: 'L', startRow: 6,  endRow: 15 }  // 第4组：91-100题（K列番号，L列答え）
+            ];
+
+            // 遍历每个分块，提取题号和答案
+            blocks.forEach(block => {
+                let currentQ = block.startQ;
+                for (let row = block.startRow; row <= block.endRow; row++) {
+                    // 提取番号（题号）
+                    const qCell = worksheet[`${block.qCol}${row}`];
+                    const qNum = qCell ? parseInt(qCell.v, 10) : currentQ;
+                    // 提取答え（答案）
+                    const ansCell = worksheet[`${block.ansCol}${row}`];
+                    const answer = ansCell ? String(ansCell.v).trim().toUpperCase() : '';
+                    
+                    if (qNum >= 1 && qNum <= 100) {
+                        answers[qNum - 1] = answer; // 存入对应题号的位置
+                    }
+                    currentQ++;
+                }
+            });
+
+            // 转换为{题号:答案}格式
+            return answers.map((ans, index) => ({
+                questionNum: index + 1,
+                answer: ans
+            }));
+        }
+
+        // 正确答案上传处理
+        correctFileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file || !file.name.endsWith('.xlsx')) {
+                correctError.textContent = '请上传Excel格式文件（.xlsx）';
+                correctFileName.textContent = '未选择文件';
+                correctAnswers = null;
+                updateGradeBtnStatus();
+                return;
+            }
+
+            correctFileName.textContent = file.name;
+            correctError.textContent = '';
+            const reader = new FileReader();
+            
+            reader.onload = (event) => {
+                try {
+                    const data = new Uint8Array(event.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                    correctAnswers = extractAnswersFromTable(worksheet);
+                    
+                    // 验证是否提取到100题
+                    if (correctAnswers.filter(item => item.answer).length < 100) {
+                        correctError.textContent = '表格格式不匹配，请确认是4组分块的100题表格';
+                        correctAnswers = null;
+                    }
+                } catch (err) {
+                    correctError.textContent = '解析失败：' + err.message;
+                    correctAnswers = null;
+                }
+                updateGradeBtnStatus();
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        // 学生答案上传处理
+        studentFileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file || !file.name.endsWith('.xlsx')) {
+                studentError.textContent = '请上传Excel格式文件（.xlsx）';
+                studentFileName.textContent = '未选择文件';
+                studentAnswers = null;
+                updateGradeBtnStatus();
+                return;
+            }
+
+            studentFileName.textContent = file.name;
+            studentError.textContent = '';
+            const reader = new FileReader();
+            
+            reader.onload = (event) => {
+                try {
+                    const data = new Uint8Array(event.target.result);
+                    const workbook = XLSX.read(data, { type: 'array' });
+                    const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                    studentAnswers = extractAnswersFromTable(worksheet);
+                } catch (err) {
+                    studentError.textContent = '解析失败：' + err.message;
+                    studentAnswers = null;
+                }
+                updateGradeBtnStatus();
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        // 更新按钮状态
+        function updateGradeBtnStatus() {
+            gradeBtn.disabled = !(correctAnswers && studentAnswers);
+        }
+
+        // 开始批改
+        gradeBtn.addEventListener('click', () => {
+            let correctCount = 0;
+            const wrongQuestions = [];
+
+            // 对比1-100题答案
+            for (let i = 0; i < 100; i++) {
+                const correct = correctAnswers[i];
+                const student = studentAnswers[i];
+                if (correct.answer === student.answer) {
+                    correctCount++;
+                } else {
+                    wrongQuestions.push({
+                        questionNum: i + 1,
+                        correctAnswer: correct.answer || '无',
+                        studentAnswer: student.answer || '无'
+                    });
+                }
+            }
+
+            // 更新结果显示
+            document.getElementById('correct-count').textContent = correctCount;
+            document.getElementById('wrong-count').textContent = 100 - correctCount;
+            document.getElementById('accuracy').textContent = ((correctCount / 100) * 100).toFixed(2) + '%';
+
+            // 填充错题表格
+            const wrongTableBody = document.getElementById('wrong-table-body');
+            wrongTableBody.innerHTML = '';
+            if (wrongQuestions.length === 0) {
+                wrongTableBody.innerHTML = '<tr><td colspan="3" style="color:#666;">没有答错的题目！</td></tr>';
+            } else {
+                wrongQuestions.forEach(item => {
+                    wrongTableBody.innerHTML += `
+                        <tr>
+                            <td>${item.questionNum}</td>
+                            <td>${item.correctAnswer}</td>
+                            <td>${item.studentAnswer}</td>
+                        </tr>
+                    `;
+                });
+            }
+
+            resultSection.style.display = 'block';
+        });
+    </script>
+</body>
+</html>

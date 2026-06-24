@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>工资结算工作台</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="title">
+        <h1>工资结算工作台</h1>
+        <div id="monthName" class="month-name"></div>
+      </div>
+      <div class="top-actions">
+        <div class="select-pair">
+          <select id="yearSelect" aria-label="年份"></select>
+          <select id="monthSelect" aria-label="月份"></select>
+        </div>
+        <button id="prevButton" class="secondary" title="上个月">上月</button>
+        <button id="nextButton" class="secondary" title="下个月">下月</button>
+        <button id="saveButton">保存文件</button>
+        <button id="importButton" class="secondary">读取文件</button>
+        <button id="exportButton" class="secondary">导出 CSV</button>
+        <button id="summaryButton" class="secondary">汇总</button>
+      </div>
+    </header>
+    <input id="importFileInput" type="file" accept="application/json,.json" hidden />
+
+    <section class="metrics" aria-label="本月概览">
+      <div class="metric">
+        <div class="metric-label">本月工资</div>
+        <div id="salaryMetric" class="metric-value">0.00 元</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">工作时长</div>
+        <div id="hoursMetric" class="metric-value">0.0 h</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">有记录日期</div>
+        <div id="daysMetric" class="metric-value">0 天</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">剪贴板</div>
+        <div id="clipboardMetric" class="metric-value">空</div>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <section class="calendar-panel">
+        <div class="calendar-toolbar">
+          <strong id="calendarTitle"></strong>
+          <div id="rateList" class="rate-list"></div>
+        </div>
+        <div class="calendar-scroll">
+          <div id="calendarGrid" class="calendar-grid"></div>
+        </div>
+      </section>
+
+      <aside class="side-panel">
+        <div class="side-header">
+          <strong>汇总</strong>
+          <button id="copySummaryButton" class="secondary">复制结果</button>
+        </div>
+        <div class="summary-body">
+          <div id="breakdown" class="breakdown"></div>
+          <textarea id="summaryText" class="summary-output" readonly></textarea>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const jobTypes = { GA: 1150, TA: 1500, KCG: 3350, PPT: 1150 };
+    const storageKey = "monthlyWorkCalendarData";
+    const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    const colors = {
+      GA: "#1f6f68",
+      TA: "#b98322",
+      KCG: "#b64b36",
+      PPT: "#355f8c"
+    };
+
+    let records = {};
+    let clipboardRecords = [];
+
+    const yearSelect = document.getElementById("yearSelect");
+    const monthSelect = document.getElementById("monthSelect");
+    const monthName = document.getElementById("monthName");
+    const calendarTitle = document.getElementById("calendarTitle");
+    const calendarGrid = document.getElementById("calendarGrid");
+    const rateList = document.getElementById("rateList");
+    const breakdown = document.getElementById("breakdown");
+    const summaryText = document.getElementById("summaryText");
+    const toast = document.getElementById("toast");
+    const importFileInput = document.getElementById("importFileInput");
+    const salaryMetric = document.getElementById("salaryMetric");
+    const hoursMetric = document.getElementById("hoursMetric");
+    const daysMetric = document.getElementById("daysMetric");
+    const clipboardMetric = document.getElementById("clipboardMetric");
+
+    const now = new Date();
+
+    function createOptions() {
+      const baseYear = now.getFullYear();
+      for (let year = Math.max(2020, baseYear - 6); year <= baseYear + 4; year += 1) {
+        yearSelect.append(new Option(`${year}年`, String(year)));
+      }
+      for (let month = 1; month <= 12; month += 1) {
+        monthSelect.append(new Option(`${month}月`, String(month)));
+      }
+      yearSelect.value = String(baseYear);
+      monthSelect.value = String(now.getMonth() + 1);
+    }
+
+    function normalizeRecords(rawRecords) {
+      const normalized = {};
+      Object.entries(rawRecords || {}).forEach(([date, list]) => {
+        normalized[date] = (list || [])
+          .map((entry) => {
+            if (Array.isArray(entry)) {
+              return { jobType: String(entry[0]), hours: Number(entry[1]) };
+            }
+            return { jobType: String(entry.jobType), hours: Number(entry.hours) };
+          })
+          .filter((entry) => jobTypes[entry.jobType] && entry.hours > 0);
+      });
+      return normalized;
+    }
+
+    function loadData() {
+      const saved = localStorage.getItem(storageKey);
+      if (!saved) return;
+      try {
+        const parsed = JSON.parse(saved);
+        records = normalizeRecords(parsed.records || {});
+      } catch (error) {
+        console.warn("加载本地数据失败", error);
+        records = {};
+      }
+    }
+
+    function getSavePayload() {
+      return {
+        jobTypes,
+        records,
+        savedAt: new Date().toISOString()
+      };
+    }
+
+    function downloadJsonFile(payload) {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "work_data.json";
+      anchor.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function saveData() {
+      const payload = getSavePayload();
+      localStorage.setItem(storageKey, JSON.stringify(payload));
+
+      if (window.showSaveFilePicker) {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName: "work_data.json",
+            types: [{
+              description: "工资结算数据",
+              accept: { "application/json": [".json"] }
+            }]
+          });
+          const writable = await handle.createWritable();
+          await writable.write(JSON.stringify(payload, null, 2));
+          await writable.close();
+          showToast("数据已保存到文件");
+          return;
+        } catch (error) {
+          if (error.name === "AbortError") {
+            showToast("已取消保存文件");
+            return;
+          }
+          console.warn("保存文件失败，改用下载", error);
+        }
+      }
+
+      downloadJsonFile(payload);
+      showToast("已生成 work_data.json");
+    }
+
+    function importDataFromObject(data) {
+      records = normalizeRecords(data.records || {});
+      localStorage.setItem(storageKey, JSON.stringify({ jobTypes, records, savedAt: new Date().toISOString() }));
+      render();
+      showToast("数据文件已读取");
+    }
+
+    async function importData() {
+      if (window.showOpenFilePicker) {
+        try {
+          const [handle] = await window.showOpenFilePicker({
+            multiple: false,
+            types: [{
+              description: "工资结算数据",
+              accept: { "application/json": [".json"] }
+            }]
+          });
+          const file = await handle.getFile();
+          const data = JSON.parse(await file.text());
+          importDataFromObject(data);
+          return;
+        } catch (error) {
+          if (error.name === "AbortError") return;
+          alert("读取文件失败，请确认选择的是 work_data.json");
+          console.warn("读取文件失败", error);
+          return;
+        }
+      }
+
+      importFileInput.click();
+    }
+
+    function exportCsv() {
+      const rows = [["日期", "工作类型", "时长(小时)", "时薪", "工资"]];
+      Object.keys(records).sort().forEach((date) => {
+        records[date].forEach((entry) => {
+          const rate = jobTypes[entry.jobType] || 0;
+          rows.push([date, entry.jobType, entry.hours, rate, (entry.hours * rate).toFixed(2)]);
+        });
+      });
+      const csv = rows
+        .map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
+        .join("\n");
+      const blob = new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `work_data_${yearSelect.value}_${String(monthSelect.value).padStart(2, "0")}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      showToast("CSV 已导出");
+    }
+
+    function formatMoney(value) {
+      return `${value.toFixed(2)} 元`;
+    }
+
+    function formatDate(year, month, day) {
+      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+
+    function getMonthDays(year, month) {
+      return new Date(year, month, 0).getDate();
+    }
+
+    function getIsoWeekNumber(date) {
+      const target = new Date(date.valueOf());
+      const dayNr = (date.getDay() + 6) % 7;
+      target.setDate(target.getDate() - dayNr + 3);
+      const firstThursday = target.valueOf();
+      target.setMonth(0, 1);
+      if (target.getDay() !== 4) {
+        target.setMonth(0, 1 + ((4 - target.getDay()) + 7) % 7);
+      }
+      return 1 + Math.ceil((firstThursday - target) / 604800000);
+    }
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add("visible");
+      clearTimeout(toast.hideTimeout);
+      toast.hideTimeout = setTimeout(() => toast.classList.remove("visible"), 1500);
+    }
+
+    function setMonthOffset(offset) {
+      let year = Number(yearSelect.value);
+      let month = Number(monthSelect.value) + offset;
+      if (month < 1) {
+        month = 12;
+        year -= 1;
+      }
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+      if (!Array.from(yearSelect.options).some((option) => option.value === String(year))) {
+        yearSelect.append(new Option(`${year}年`, String(year)));
+        Array.from(yearSelect.options)
+          .sort((a, b) => Number(a.value) - Number(b.value))
+          .forEach((option) => yearSelect.append(option));
+      }
+      yearSelect.value = String(year);
+      monthSelect.value = String(month);
+      render();
+    }
+
+    function monthStats(year, month) {
+      const stats = {
+        totalHours: 0,
+        totalSalary: 0,
+        activeDays: 0,
+        jobs: Object.fromEntries(Object.keys(jobTypes).map((job) => [job, { hours: 0, salary: 0 }])),
+        weeks: {}
+      };
+
+      Object.entries(records).forEach(([dateStr, entries]) => {
+        const [entryYear, entryMonth, entryDay] = dateStr.split("-").map(Number);
+        if (entryYear !== year || entryMonth !== month || !entries.length) return;
+        stats.activeDays += 1;
+        const week = getIsoWeekNumber(new Date(entryYear, entryMonth - 1, entryDay));
+        stats.weeks[week] ||= { hours: 0, salary: 0 };
+        entries.forEach((entry) => {
+          const rate = jobTypes[entry.jobType] || 0;
+          const salary = entry.hours * rate;
+          stats.totalHours += entry.hours;
+          stats.totalSalary += salary;
+          stats.jobs[entry.jobType].hours += entry.hours;
+          stats.jobs[entry.jobType].salary += salary;
+          stats.weeks[week].hours += entry.hours;
+          stats.weeks[week].salary += salary;
+        });
+      });
+
+      return stats;
+    }
+
+    function dayStats(dateStr) {
+      return (records[dateStr] || []).reduce((acc, entry) => {
+        const salary = entry.hours * (jobTypes[entry.jobType] || 0);
+        acc.hours += entry.hours;
+        acc.salary += salary;
+        return acc;
+      }, { hours: 0, salary: 0 });
+    }
+
+    function createJobSelect() {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "工作类型");
+      Object.keys(jobTypes).forEach((jobType) => {
+        select.append(new Option(jobType, jobType));
+      });
+      return select;
+    }
+
+    function addRecord(dateStr, jobType, hourInput) {
+      const hours = Number(hourInput.value);
+      if (!jobType || Number.isNaN(hours) || hours <= 0) {
+        alert("请输入大于 0 的时长");
+        return;
+      }
+      records[dateStr] ||= [];
+      records[dateStr].push({ jobType, hours });
+      hourInput.value = "";
+      render();
+      showToast(`已添加 ${jobType} ${hours}h`);
+    }
+
+    function editRecord(dateStr, index) {
+      const entry = records[dateStr]?.[index];
+      if (!entry) return;
+      const jobType = prompt("工作类型：GA / TA / KCG / PPT", entry.jobType);
+      if (jobType === null) return;
+      const normalizedJob = jobType.trim().toUpperCase();
+      if (!jobTypes[normalizedJob]) {
+        alert("请输入有效的工作类型");
+        return;
+      }
+      const hoursText = prompt("时长（小时）", String(entry.hours));
+      if (hoursText === null) return;
+      const hours = Number(hoursText);
+      if (Number.isNaN(hours) || hours <= 0) {
+        alert("请输入大于 0 的时长");
+        return;
+      }
+      records[dateStr][index] = { jobType: normalizedJob, hours };
+      render();
+      showToast("记录已修改");
+    }
+
+    function deleteRecord(dateStr, index) {
+      const entry = records[dateStr]?.[index];
+      if (!entry) return;
+      const ok = confirm(`删除 ${entry.jobType} ${entry.hours}h？`);
+      if (!ok) return;
+      records[dateStr].splice(index, 1);
+      render();
+      showToast("记录已删除");
+    }
+
+    function copyRecord(dateStr) {
+      clipboardRecords = (records[dateStr] || []).map((entry) => ({ ...entry }));
+      updateClipboardMetric();
+      if (!clipboardRecords.length) {
+        alert("该日期没有记录可复制");
+        return;
+      }
+      showToast(`已复制 ${dateStr}`);
+    }
+
+    function pasteRecord(dateStr) {
+      if (!clipboardRecords.length) {
+        alert("剪贴板中没有可粘贴的记录");
+        return;
+      }
+      const existing = records[dateStr] || [];
+      if (existing.length) {
+        const shouldAppend = confirm("目标日期已有记录。确定追加，取消覆盖。");
+        records[dateStr] = shouldAppend
+          ? existing.concat(clipboardRecords.map((entry) => ({ ...entry })))
+          : clipboardRecords.map((entry) => ({ ...entry }));
+      } else {
+        records[dateStr] = clipboardRecords.map((entry) => ({ ...entry }));
+      }
+      render();
+      showToast(`已粘贴到 ${dateStr}`);
+    }
+
+    function createRecordNode(dateStr, entry, index) {
+      const record = document.createElement("div");
+      record.className = "record";
+      const salary = entry.hours * (jobTypes[entry.jobType] || 0);
+      record.innerHTML = `
+        <div class="record-main">
+          <div class="record-title">${entry.jobType} · ${entry.hours}h</div>
+          <div class="record-sub">${formatMoney(salary)}</div>
+        </div>
+      `;
+
+      const actions = document.createElement("div");
+      actions.className = "record-actions";
+      const editButton = document.createElement("button");
+      editButton.className = "ghost";
+      editButton.type = "button";
+      editButton.textContent = "改";
+      editButton.title = "修改记录";
+      editButton.addEventListener("click", () => editRecord(dateStr, index));
+      const deleteButton = document.createElement("button");
+      deleteButton.className = "ghost";
+      deleteButton.type = "button";
+      deleteButton.textContent = "删";
+      deleteButton.title = "删除记录";
+      deleteButton.addEventListener("click", () => deleteRecord(dateStr, index));
+      actions.append(editButton, deleteButton);
+      record.append(actions);
+      record.style.borderLeft = `4px solid ${colors[entry.jobType] || "#1f6f68"}`;
+      return record;
+    }
+
+    function renderCalendar() {
+      const year = Number(yearSelect.value);
+      const month = Number(monthSelect.value);
+      const days = getMonthDays(year, month);
+      const firstDayIndex = new Date(year, month - 1, 1).getDay();
+      const todayStr = formatDate(now.getFullYear(), now.getMonth() + 1, now.getDate());
+
+      calendarGrid.innerHTML = "";
+      weekdays.forEach((weekday) => {
+        const node = document.createElement("div");
+        node.className = "weekday";
+        node.textContent = weekday;
+        calendarGrid.append(node);
+      });
+
+      for (let blank = 0; blank < firstDayIndex; blank += 1) {
+        const placeholder = document.createElement("div");
+        placeholder.className = "day outline";
+        calendarGrid.append(placeholder);
+      }
+
+      for (let day = 1; day <= days; day += 1) {
+        const dateStr = formatDate(year, month, day);
+        records[dateStr] ||= [];
+        const totals = dayStats(dateStr);
+        const cell = document.createElement("article");
+        cell.className = `day${dateStr === todayStr ? " today" : ""}`;
+
+        const head = document.createElement("div");
+        head.className = "day-head";
+        head.innerHTML = `
+          <span class="day-number">${day}</span>
+          <span class="day-total">${totals.hours.toFixed(1)}h<br>${totals.salary.toFixed(0)}元</span>
+        `;
+        cell.append(head);
+
+        const row = document.createElement("div");
+        row.className = "entry-row";
+        const jobSelect = createJobSelect();
+        const hourInput = document.createElement("input");
+        hourInput.type = "number";
+        hourInput.min = "0";
+        hourInput.step = "0.5";
+        hourInput.placeholder = "时长";
+        hourInput.setAttribute("aria-label", "时长");
+        hourInput.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") addRecord(dateStr, jobSelect.value, hourInput);
+        });
+        row.append(jobSelect, hourInput);
+        cell.append(row);
+
+        const actions = document.createElement("div");
+        actions.className = "cell-actions";
+        const addButton = document.createElement("button");
+        addButton.type = "button";
+        addButton.textContent = "添加";
+        addButton.addEventListener("click", () => addRecord(dateStr, jobSelect.value, hourInput));
+        const copyButton = document.createElement("button");
+        copyButton.type = "button";
+        copyButton.className = "secondary";
+        copyButton.textContent = "复制";
+        copyButton.addEventListener("click", () => copyRecord(dateStr));
+        const pasteButton = document.createElement("button");
+        pasteButton.type = "button";
+        pasteButton.className = "secondary";
+        pasteButton.textContent = "粘贴";
+        pasteButton.addEventListener("click", () => pasteRecord(dateStr));
+        actions.append(addButton, copyButton, pasteButton);
+        cell.append(actions);
+
+        const recordList = document.createElement("div");
+        recordList.className = "records";
+        if (records[dateStr].length) {
+          records[dateStr].forEach((entry, index) => recordList.append(createRecordNode(dateStr, entry, index)));
+        } else {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "无记录";
+          recordList.append(empty);
+        }
+        cell.append(recordList);
+        calendarGrid.append(cell);
+      }
+    }
+
+    function renderRates() {
+      rateList.innerHTML = "";
+      Object.entries(jobTypes).forEach(([job, rate]) => {
+        const item = document.createElement("span");
+        item.className = "rate-pill";
+        item.textContent = `${job} ${rate}元/h`;
+        rateList.append(item);
+      });
+    }
+
+    function renderSummary(stats) {
+      const year = Number(yearSelect.value);
+      const month = Number(monthSelect.value);
+      const lines = ["按周汇总"];
+      Object.keys(stats.weeks)
+        .sort((a, b) => Number(a) - Number(b))
+        .forEach((week) => {
+          const item = stats.weeks[week];
+          if (item.hours > 0) {
+            lines.push(`第${week}周：${item.hours.toFixed(1)}h，${item.salary.toFixed(2)}元`);
+          }
+        });
+
+      lines.push("", "按工作类型汇总");
+      Object.entries(stats.jobs).forEach(([job, item]) => {
+        if (item.hours > 0) lines.push(`${job}：${item.hours.toFixed(1)}h，${item.salary.toFixed(2)}元`);
+      });
+
+      lines.push("", `${year}年${month}月总汇总`, `本月总工作时长：${stats.totalHours.toFixed(1)}小时`, `本月总工资：${stats.totalSalary.toFixed(2)}元`);
+      summaryText.value = lines.join("\n");
+
+      breakdown.innerHTML = "";
+      const maxHours = Math.max(...Object.values(stats.jobs).map((item) => item.hours), 1);
+      Object.entries(stats.jobs).forEach(([job, item]) => {
+        const row = document.createElement("div");
+        row.className = "breakdown-row";
+        row.innerHTML = `
+          <strong>${job}</strong>
+          <div class="bar"><span style="width:${(item.hours / maxHours) * 100}%;background:${colors[job] || "#1f6f68"}"></span></div>
+          <span>${item.hours.toFixed(1)}h</span>
+        `;
+        breakdown.append(row);
+      });
+    }
+
+    function updateClipboardMetric() {
+      clipboardMetric.textContent = clipboardRecords.length ? `${clipboardRecords.length} 条` : "空";
+    }
+
+    function renderMetrics(stats) {
+      salaryMetric.textContent = formatMoney(stats.totalSalary);
+      hoursMetric.textContent = `${stats.totalHours.toFixed(1)} h`;
+      daysMetric.textContent = `${stats.activeDays} 天`;
+      updateClipboardMetric();
+    }
+
+    function render() {
+      const year = Number(yearSelect.value);
+      const month = Number(monthSelect.value);
+      const stats = monthStats(year, month);
+      monthName.textContent = `${year}年${month}月`;
+      calendarTitle.textContent = `${year}年${month}月`;
+      renderRates();
+      renderMetrics(stats);
+      renderCalendar();
+      renderSummary(stats);
+    }
+
+    async function copySummary() {
+      if (!summaryText.value.trim()) return;
+      try {
+        await navigator.clipboard.writeText(summaryText.value);
+        showToast("汇总结果已复制");
+      } catch (error) {
+        summaryText.select();
+        document.execCommand("copy");
+        showToast("汇总结果已复制");
+      }
+    }
+
+    document.getElementById("prevButton").addEventListener("click", () => setMonthOffset(-1));
+    document.getElementById("nextButton").addEventListener("click", () => setMonthOffset(1));
+    document.getElementById("saveButton").addEventListener("click", saveData);
+    document.getElementById("importButton").addEventListener("click", importData);
+    importFileInput.addEventListener("change", async () => {
+      const [file] = importFileInput.files;
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        importDataFromObject(data);
+      } catch (error) {
+        alert("读取文件失败，请确认选择的是 work_data.json");
+      } finally {
+        importFileInput.value = "";
+      }
+    });
+    document.getElementById("exportButton").addEventListener("click", exportCsv);
+    document.getElementById("summaryButton").addEventListener("click", () => {
+      render();
+      showToast("汇总已更新");
+    });
+    document.getElementById("copySummaryButton").addEventListener("click", copySummary);
+    yearSelect.addEventListener("change", render);
+    monthSelect.addEventListener("change", render);
+
+    createOptions();
+    loadData();
+    render();
+  </script>
+</body>
+</html>
